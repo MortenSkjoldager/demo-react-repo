@@ -1,0 +1,16 @@
+{
+  "name": "demo-react-repo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A small React demo app for keeping track of tasks.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  },
+  "dependencies": {
+    "htm": "3.1.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}
