@@ -77,7 +77,7 @@ function App() {
       <section className="card" aria-labelledby="app-title">
         <header className="header">
           <div>
-            <p className="eyebrow">React demo</p>
+            <p className="eyebrow">To do list</p>
             <h1 id="app-title">Tasks</h1>
           </div>
           <div className="stats" aria-label=${remaining + ' tasks remaining'}>
@@ -94,7 +94,7 @@ function App() {
             id=${inputId}
             className="add-input"
             type="text"
-            placeholder="What needs doing?"
+            placeholder="Jot your tasks down"
             value=${draft}
             onInput=${(event) => setDraft(event.target.value)}
             autoComplete="off"

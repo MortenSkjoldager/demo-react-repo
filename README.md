@@ -12,9 +12,12 @@ are vendored in `vendor/`, and `server.mjs` is a tiny static file server.
 npm start
 ```
 
-Open http://localhost:5173.
+Open http://localhost:5175.
 
 No `npm install` is required. Use `PORT=8080 npm start` to pick a different port.
+
+The dev server watches `index.html` and `src/`, and connected browsers refresh
+automatically when those files change.
 
 ## Project structure
 
@@ -22,6 +25,7 @@ No `npm install` is required. Use `PORT=8080 npm start` to pick a different port
 index.html        Entry page; loads the vendored libraries and src/app.js
 src/app.js        The React app (components, state, localStorage persistence)
 src/index.css     Styles
+src/live-reload.js Development-only auto-refresh client
 server.mjs        Minimal static server for local development
 vendor/           React 18 + ReactDOM UMD builds and htm
 ```
