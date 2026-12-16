@@ -1,6 +1,7 @@
 # React Tasks
 
-A small React demo app: add, complete, filter, and clear tasks. Tasks persist to
+A small React demo app: organize tasks into multiple lists, and add, complete,
+filter, and clear tasks. Lists, tasks, and the active list persist to
 `localStorage`.
 
 The app has **no build step**. React, ReactDOM, and [htm](https://github.com/developit/htm)
@@ -22,13 +23,18 @@ automatically when those files change.
 ## Project structure
 
 ```
-index.html        Entry page; loads the vendored libraries and src/app.js
+index.html        Entry page; loads the vendored libraries, task store, and src/app.js
+src/task-store.js Pure list/task state and localStorage helpers
 src/app.js        The React app (components, state, localStorage persistence)
 src/index.css     Styles
 src/live-reload.js Development-only auto-refresh client
+test/             Node built-in test runner tests for task-store helpers
 server.mjs        Minimal static server for local development
 vendor/           React 18 + ReactDOM UMD builds and htm
 ```
+
+Run the tests with `npm test` (Node's built-in test runner, no install
+required).
 
 ## Notes
 
