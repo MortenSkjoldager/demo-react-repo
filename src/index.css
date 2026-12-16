@@ -89,6 +89,142 @@ h1 {
   opacity: 0.9;
 }
 
+.lists-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.list-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.list-tab {
+  max-width: 100%;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #475569;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.list-tab:hover {
+  border-color: #c7d2fe;
+  color: #4f46e5;
+}
+
+.list-tab.active {
+  border-color: #4f46e5;
+  background: #4f46e5;
+  color: #fff;
+  box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.6);
+}
+
+.list-controls,
+.rename-form,
+.add-list-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.list-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.7rem;
+  background: #f8fafc;
+  font: inherit;
+  font-size: 0.9rem;
+  color: inherit;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background 0.15s ease;
+}
+
+.list-input::placeholder {
+  color: #94a3b8;
+}
+
+.list-input:focus-visible {
+  outline: none;
+  border-color: #818cf8;
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(129, 140, 248, 0.2);
+}
+
+.list-action-button,
+.list-add-button {
+  padding: 0.6rem 0.9rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.7rem;
+  background: #fff;
+  color: #475569;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.1s ease;
+}
+
+.list-action-button:hover:not(:disabled),
+.list-add-button:hover:not(:disabled) {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.list-action-button:active:not(:disabled),
+.list-add-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.list-action-button.primary,
+.list-add-button {
+  border-color: #4f46e5;
+  background: #4f46e5;
+  color: #fff;
+}
+
+.list-action-button.primary:hover:not(:disabled),
+.list-add-button:hover:not(:disabled) {
+  border-color: #4338ca;
+  background: #4338ca;
+  color: #fff;
+}
+
+.list-action-button.danger:hover:not(:disabled) {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.list-action-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .add-form {
   display: flex;
   gap: 0.5rem;
@@ -378,6 +514,18 @@ button:focus-visible {
 }
 
 @media (max-width: 420px) {
+  .list-controls,
+  .rename-form,
+  .add-list-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .list-action-button,
+  .list-add-button {
+    align-self: stretch;
+  }
+
   .footer {
     flex-direction: column;
     align-items: stretch;

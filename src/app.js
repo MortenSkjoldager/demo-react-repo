@@ -1,13 +1,18 @@
-const { useEffect, useId, useMemo, useState } = React
+const { useEffect, useId, useMemo, useRef, useState } = React
 const html = htm.bind(React.createElement)
-
-const STORAGE_KEY = 'react-tasks'
-
-const SAMPLE_TASKS = [
-  { id: 'sample-1', text: 'Try the demo', done: true },
-  { id: 'sample-2', text: 'Add your own task', done: false },
-  { id: 'sample-3', text: 'Check it off', done: false },
-]
+const {
+  addList,
+  addTask: addTaskToState,
+  clearCompleted: clearCompletedTasks,
+  deleteList,
+  getActiveList,
+  loadState,
+  removeTask: removeTaskFromState,
+  renameList,
+  saveState,
+  switchList,
+  toggleTask: toggleTaskInState,
+} = TaskStore
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -15,61 +20,124 @@ const FILTERS = [
   { id: 'done', label: 'Done' },
 ]
 
-function loadTasks() {
+function getStorage() {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    if (!stored) return SAMPLE_TASKS
-    const parsed = JSON.parse(stored)
-    return Array.isArray(parsed) ? parsed : SAMPLE_TASKS
+    return globalThis.localStorage
   } catch {
-    return SAMPLE_TASKS
+    return null
   }
 }
 
 function App() {
-  const [tasks, setTasks] = useState(loadTasks)
+  const [initialLoad] = useState(() => loadState(getStorage()))
+  const [state, setState] = useState(() => ({
+    lists: initialLoad.state.lists,
+    activeListId: initialLoad.state.activeListId,
+  }))
+  const migratedFromLegacyRef = useRef(initialLoad.migratedFromLegacy)
   const [draft, setDraft] = useState('')
   const [filter, setFilter] = useState('all')
+  const [newListName, setNewListName] = useState('')
+  const [isRenaming, setIsRenaming] = useState(false)
+  const [renameDraft, setRenameDraft] = useState('')
   const inputId = useId()
+  const newListInputId = useId()
+  const renameInputId = useId()
+
+  const { lists, activeListId } = state
+  const activeList = getActiveList(state)
+  const activeTasks = activeList.tasks
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
-  }, [tasks])
+    const saved = saveState(
+      getStorage(),
+      { lists, activeListId },
+      { removeLegacy: migratedFromLegacyRef.current },
+    )
+    if (saved && migratedFromLegacyRef.current) {
+      migratedFromLegacyRef.current = false
+    }
+  }, [lists, activeListId])
 
   const visibleTasks = useMemo(() => {
-    if (filter === 'active') return tasks.filter((task) => !task.done)
-    if (filter === 'done') return tasks.filter((task) => task.done)
-    return tasks
-  }, [tasks, filter])
+    if (filter === 'active') return activeTasks.filter((task) => !task.done)
+    if (filter === 'done') return activeTasks.filter((task) => task.done)
+    return activeTasks
+  }, [activeTasks, filter])
 
-  const remaining = tasks.filter((task) => !task.done).length
-  const completed = tasks.length - remaining
+  const remaining = activeTasks.filter((task) => !task.done).length
+  const completed = activeTasks.length - remaining
 
-  function addTask(event) {
+  function handleAddTask(event) {
     event.preventDefault()
     const text = draft.trim()
     if (!text) return
-    setTasks((current) => [
-      { id: crypto.randomUUID(), text, done: false },
-      ...current,
-    ])
+    setState((current) => addTaskToState(current, text))
     setDraft('')
   }
 
-  function toggleTask(id) {
-    setTasks((current) =>
-      current.map((task) =>
-        task.id === id ? { ...task, done: !task.done } : task,
-      ),
-    )
+  function handleToggleTask(id) {
+    setState((current) => toggleTaskInState(current, id))
   }
 
-  function removeTask(id) {
-    setTasks((current) => current.filter((task) => task.id !== id))
+  function handleRemoveTask(id) {
+    setState((current) => removeTaskFromState(current, id))
   }
 
-  function clearCompleted() {
-    setTasks((current) => current.filter((task) => !task.done))
+  function handleClearCompleted() {
+    setState((current) => clearCompletedTasks(current))
+  }
+
+  function handleSwitchList(listId) {
+    if (listId === activeList.id) return
+    setState((current) => switchList(current, listId))
+    setIsRenaming(false)
+    setRenameDraft('')
+  }
+
+  function handleAddList(event) {
+    event.preventDefault()
+    const name = newListName.trim()
+    if (!name) return
+    setState((current) => addList(current, name))
+    setNewListName('')
+    setIsRenaming(false)
+    setRenameDraft('')
+  }
+
+  function startRename() {
+    setIsRenaming(true)
+    setRenameDraft(activeList.name)
+  }
+
+  function cancelRename() {
+    setIsRenaming(false)
+    setRenameDraft('')
+  }
+
+  function handleRenameList(event) {
+    event.preventDefault()
+    const name = renameDraft.trim()
+    if (!name) return
+    const targetId = activeList.id
+    setState((current) => renameList(current, targetId, name))
+    setIsRenaming(false)
+    setRenameDraft('')
+  }
+
+  function handleRenameKeyDown(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      cancelRename()
+    }
+  }
+
+  function handleDeleteList() {
+    if (lists.length <= 1) return
+    const targetId = activeList.id
+    setState((current) => deleteList(current, targetId))
+    setIsRenaming(false)
+    setRenameDraft('')
   }
 
   return html`
@@ -88,7 +156,94 @@ function App() {
           </div>
         </header>
 
-        <form className="add-form" onSubmit=${addTask}>
+        <section className="lists-panel" aria-label="Task list management">
+          <div className="list-switcher" role="group" aria-label="Task lists">
+            ${lists.map(
+              (list) => html`
+                <button
+                  key=${list.id}
+                  type="button"
+                  className=${list.id === activeList.id
+                    ? 'list-tab active'
+                    : 'list-tab'}
+                  aria-pressed=${list.id === activeList.id}
+                  onClick=${() => handleSwitchList(list.id)}
+                >
+                  ${list.name}
+                </button>
+              `,
+            )}
+          </div>
+
+          ${isRenaming
+            ? html`
+                <form className="rename-form" onSubmit=${handleRenameList}>
+                  <label className="sr-only" htmlFor=${renameInputId}>
+                    Rename list
+                  </label>
+                  <input
+                    id=${renameInputId}
+                    className="list-input"
+                    type="text"
+                    value=${renameDraft}
+                    onInput=${(event) => setRenameDraft(event.target.value)}
+                    onKeyDown=${handleRenameKeyDown}
+                    autoFocus=${true}
+                  />
+                  <button className="list-action-button primary" type="submit">
+                    Save
+                  </button>
+                  <button
+                    className="list-action-button"
+                    type="button"
+                    onClick=${cancelRename}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              `
+            : html`
+                <div className="list-controls">
+                  <button
+                    className="list-action-button"
+                    type="button"
+                    onClick=${startRename}
+                    aria-label=${'Rename list "' + activeList.name + '"'}
+                  >
+                    Rename list
+                  </button>
+                  <button
+                    className="list-action-button danger"
+                    type="button"
+                    onClick=${handleDeleteList}
+                    disabled=${lists.length <= 1}
+                    aria-label=${'Delete list "' + activeList.name + '"'}
+                  >
+                    Delete list
+                  </button>
+                </div>
+              `}
+
+          <form className="add-list-form" onSubmit=${handleAddList}>
+            <label className="sr-only" htmlFor=${newListInputId}>
+              New list name
+            </label>
+            <input
+              id=${newListInputId}
+              className="list-input"
+              type="text"
+              placeholder="New list name"
+              value=${newListName}
+              onInput=${(event) => setNewListName(event.target.value)}
+              autoComplete="off"
+            />
+            <button className="list-add-button" type="submit">
+              Add list
+            </button>
+          </form>
+        </section>
+
+        <form className="add-form" onSubmit=${handleAddTask}>
           <label className="sr-only" htmlFor=${inputId}>New task</label>
           <input
             id=${inputId}
@@ -117,7 +272,7 @@ function App() {
                   task.text +
                   '" as ' +
                   (task.done ? 'not done' : 'done')}
-                  onClick=${() => toggleTask(task.id)}
+                  onClick=${() => handleToggleTask(task.id)}
                 >
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path
@@ -135,7 +290,7 @@ function App() {
                   className="delete"
                   type="button"
                   aria-label=${'Delete "' + task.text + '"'}
-                  onClick=${() => removeTask(task.id)}
+                  onClick=${() => handleRemoveTask(task.id)}
                 >
                   ×
                 </button>
@@ -171,7 +326,7 @@ function App() {
           <button
             className="clear"
             type="button"
-            onClick=${clearCompleted}
+            onClick=${handleClearCompleted}
             disabled=${completed === 0}
           >
             Clear done
