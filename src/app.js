@@ -99,6 +99,8 @@ function App() {
     event.preventDefault()
     const name = newListName.trim()
     if (!name) return
+    // Creating a list activates it like a list switch, so task draft and filter
+    // state are intentionally left untouched; only the new-list input resets.
     setState((current) => addList(current, name))
     setNewListName('')
     setIsRenaming(false)
@@ -118,7 +120,11 @@ function App() {
   function handleRenameList(event) {
     event.preventDefault()
     const name = renameDraft.trim()
-    if (!name) return
+    if (!name) {
+      // Leave the previous name unchanged and keep the editor open with the
+      // submitted value so the user can correct it or explicitly cancel.
+      return
+    }
     const targetId = activeList.id
     setState((current) => renameList(current, targetId, name))
     setIsRenaming(false)

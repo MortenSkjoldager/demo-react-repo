@@ -158,6 +158,113 @@ test('malformed or invalid stored data falls back to default sample tasks', () =
   }
 })
 
+test('stored lists with non-string, empty, or whitespace-only ids are rejected', () => {
+  const invalidIds = [null, 42, '', '   ', '\t\n']
+  for (const id of invalidIds) {
+    const loaded = store.loadState(
+      new MemoryStorage({
+        [store.STORAGE_KEY]: JSON.stringify({
+          lists: [{ id, name: 'A', tasks: [] }],
+          activeListId: 'a',
+        }),
+      }),
+    )
+    assert.equal(loaded.migratedFromLegacy, false)
+    assert.equal(loaded.state.lists.length, 1)
+    assert.equal(loaded.state.lists[0].name, 'Tasks')
+    assert.deepEqual(loaded.state.lists[0].tasks, store.SAMPLE_TASKS)
+  }
+})
+
+test('stored lists with duplicate ids are rejected as a whole', () => {
+  const loaded = store.loadState(
+    new MemoryStorage({
+      [store.STORAGE_KEY]: JSON.stringify({
+        lists: [
+          { id: 'dup', name: 'First', tasks: [] },
+          { id: 'dup', name: 'Second', tasks: [] },
+        ],
+        activeListId: 'dup',
+      }),
+    }),
+  )
+
+  assert.equal(loaded.migratedFromLegacy, false)
+  assert.equal(loaded.state.lists.length, 1)
+  assert.equal(loaded.state.lists[0].name, 'Tasks')
+  assert.deepEqual(loaded.state.lists[0].tasks, store.SAMPLE_TASKS)
+})
+
+test('stored lists with non-string, empty, or whitespace-only names are rejected', () => {
+  const invalidNames = [null, 42, '', '   ', '\t\n']
+  for (const name of invalidNames) {
+    const loaded = store.loadState(
+      new MemoryStorage({
+        [store.STORAGE_KEY]: JSON.stringify({
+          lists: [{ id: 'a', name, tasks: [] }],
+          activeListId: 'a',
+        }),
+      }),
+    )
+    assert.equal(loaded.migratedFromLegacy, false)
+    assert.equal(loaded.state.lists.length, 1)
+    assert.equal(loaded.state.lists[0].name, 'Tasks')
+    assert.deepEqual(loaded.state.lists[0].tasks, store.SAMPLE_TASKS)
+  }
+})
+
+test('unique non-blank ids and names load even with duplicate names and surrounding name whitespace', () => {
+  const storedState = {
+    lists: [
+      { id: 'one', name: 'Same', tasks: [] },
+      { id: 'two', name: '  Same  ', tasks: [] },
+    ],
+    activeListId: 'two',
+  }
+  const loaded = store.loadState(
+    new MemoryStorage({
+      [store.STORAGE_KEY]: JSON.stringify(storedState),
+    }),
+  )
+
+  assert.equal(loaded.migratedFromLegacy, false)
+  assert.deepEqual(loaded.state, storedState)
+})
+
+test('invalid list ids fall back to valid legacy data including an empty array', () => {
+  const invalidStoredState = {
+    lists: [
+      { id: 'dup', name: 'First', tasks: [] },
+      { id: 'dup', name: 'Second', tasks: [] },
+    ],
+    activeListId: 'dup',
+  }
+
+  const legacyTasks = [{ id: 'legacy-1', text: 'Keep me', done: true }]
+  const withLegacy = store.loadState(
+    new MemoryStorage({
+      [store.STORAGE_KEY]: JSON.stringify(invalidStoredState),
+      [store.LEGACY_STORAGE_KEY]: JSON.stringify(legacyTasks),
+    }),
+  )
+  assert.equal(withLegacy.migratedFromLegacy, true)
+  assert.equal(withLegacy.state.lists.length, 1)
+  assert.equal(withLegacy.state.lists[0].name, 'Tasks')
+  assert.deepEqual(withLegacy.state.lists[0].tasks, legacyTasks)
+
+  const withEmptyLegacy = store.loadState(
+    new MemoryStorage({
+      [store.STORAGE_KEY]: JSON.stringify({
+        lists: [{ id: '   ', name: 'Blank id', tasks: [] }],
+        activeListId: '   ',
+      }),
+      [store.LEGACY_STORAGE_KEY]: '[]',
+    }),
+  )
+  assert.equal(withEmptyLegacy.migratedFromLegacy, true)
+  assert.deepEqual(withEmptyLegacy.state.lists[0].tasks, [])
+})
+
 test('storage read failures fall back to default state without crashing', () => {
   const throwingStorage = {
     getItem() {
