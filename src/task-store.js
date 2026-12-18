@@ -39,13 +39,15 @@
     return normalized
   }
 
+  function isNonBlankString(value) {
+    return typeof value === 'string' && value.trim().length > 0
+  }
+
   function isValidList(list) {
     return (
       isPlainObject(list) &&
-      typeof list.id === 'string' &&
-      list.id.length > 0 &&
-      typeof list.name === 'string' &&
-      list.name.trim().length > 0 &&
+      isNonBlankString(list.id) &&
+      isNonBlankString(list.name) &&
       Array.isArray(list.tasks) &&
       list.tasks.every(isValidTask)
     )
@@ -54,8 +56,10 @@
   function normalizeLists(lists) {
     if (!Array.isArray(lists) || lists.length === 0) return null
     const normalized = []
+    const seenIds = new Set()
     for (const list of lists) {
-      if (!isValidList(list)) return null
+      if (!isValidList(list) || seenIds.has(list.id)) return null
+      seenIds.add(list.id)
       normalized.push({
         id: list.id,
         name: list.name,
@@ -259,6 +263,7 @@
     DEFAULT_LIST_NAME,
     SAMPLE_TASKS,
     createId,
+    isNonBlankString,
     isValidTask,
     isValidList,
     normalizeTasks,
