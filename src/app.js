@@ -161,7 +161,10 @@ function App() {
             <p className="eyebrow">To do list</p>
             <h1 id="app-title">Tasks</h1>
           </div>
-          <div className="stats" aria-label=${remaining + ' tasks remaining'}>
+          <div
+            className="stats"
+            aria-label=${`${remaining} ${remaining === 1 ? 'task' : 'tasks'} remaining`}
+          >
             <span className="stats-number">${remaining}</span>
             <span className="stats-label">
               ${remaining === 1 ? 'task left' : 'tasks left'}
