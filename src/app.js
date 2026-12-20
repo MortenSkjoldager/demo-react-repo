@@ -59,6 +59,20 @@ function App() {
     }
   }, [lists, activeListId])
 
+  useEffect(() => {
+    if (!isRenaming) return undefined
+
+    function handleRenameKeyDown(event) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setIsRenaming(false)
+      setRenameDraft('')
+    }
+
+    document.addEventListener('keydown', handleRenameKeyDown)
+    return () => document.removeEventListener('keydown', handleRenameKeyDown)
+  }, [isRenaming])
+
   const visibleTasks = useMemo(() => {
     if (filter === 'active') return activeTasks.filter((task) => !task.done)
     if (filter === 'done') return activeTasks.filter((task) => task.done)
@@ -131,13 +145,6 @@ function App() {
     setRenameDraft('')
   }
 
-  function handleRenameKeyDown(event) {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      cancelRename()
-    }
-  }
-
   function handleDeleteList() {
     if (lists.length <= 1) return
     const targetId = activeList.id
@@ -193,7 +200,6 @@ function App() {
                     type="text"
                     value=${renameDraft}
                     onInput=${(event) => setRenameDraft(event.target.value)}
-                    onKeyDown=${handleRenameKeyDown}
                     autoFocus=${true}
                   />
                   <button className="list-action-button primary" type="submit">
