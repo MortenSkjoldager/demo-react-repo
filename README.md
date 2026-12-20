@@ -17,6 +17,12 @@ Open http://localhost:5175.
 
 No `npm install` is required. Use `PORT=8080 npm start` to pick a different port.
 
+The dev server binds to loopback (`127.0.0.1`) by default. To make it reachable
+from other machines or containers, set `HOST` explicitly, for example
+`HOST=0.0.0.0 PORT=8080 npm start`. Static file serving is restricted to the
+app's public assets (`index.html`, `src/`, and `vendor/`); repository files and
+dotfiles are not served.
+
 The dev server watches `index.html` and `src/`, and connected browsers refresh
 automatically when those files change.
 
