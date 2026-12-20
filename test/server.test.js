@@ -73,6 +73,32 @@ function request(
   })
 }
 
+async function captureConsoleError(fn) {
+  const original = console.error
+  const calls = []
+  console.error = (...args) => {
+    calls.push(args)
+  }
+  try {
+    return await fn(calls)
+  } finally {
+    console.error = original
+  }
+}
+
+function assertShortPlainText(response, path) {
+  assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', path)
+  assert.ok(response.body.length > 0, path)
+  assert.ok(response.body.length <= 100, path)
+  assert.doesNotMatch(
+    response.body,
+    /URIError|ERR_INVALID_ARG_VALUE|Internal server error/,
+    path,
+  )
+  assert.ok(!response.body.includes(' at '), path)
+  assert.ok(!response.body.includes('/workspace/'), path)
+}
+
 function openSse(port, path = '/__reload') {
   return new Promise((resolveOpen, rejectOpen) => {
     const req = httpRequest(
@@ -367,6 +393,140 @@ test('returns 404 for directories and missing files under allowed prefixes', asy
     }
   } finally {
     await app.close()
+  }
+})
+
+test('rejects malformed percent-encoding with 400 and no logged stack traces', async () => {
+  const app = await startServer()
+  try {
+    await captureConsoleError(async (calls) => {
+      for (const path of ['/%E0%A4%A', '/%', '/%ZZ']) {
+        const res = await request(app.port, path)
+        assert.equal(res.status, 400, path)
+        assertShortPlainText(res, path)
+      }
+      assert.equal(calls.length, 0)
+    })
+
+    const healthy = await request(app.port, '/')
+    assert.equal(healthy.status, 200)
+  } finally {
+    await app.close()
+  }
+})
+
+test('rejects encoded null bytes with 400 before any filesystem error', async () => {
+  const app = await startServer()
+  try {
+    await captureConsoleError(async (calls) => {
+      for (const path of ['/index.html%00.txt', '/src/app.js%00', '/src/app%00.js']) {
+        const res = await request(app.port, path)
+        assert.equal(res.status, 400, path)
+        assertShortPlainText(res, path)
+      }
+      assert.equal(calls.length, 0)
+    })
+
+    const healthy = await request(app.port, '/src/app.js')
+    assert.equal(healthy.status, 200)
+    assert.equal(
+      healthy.headers['content-type'],
+      'text/javascript; charset=utf-8',
+    )
+  } finally {
+    await app.close()
+  }
+})
+
+test('HEAD on malformed paths returns 400 with same headers and empty body', async () => {
+  const app = await startServer()
+  try {
+    await captureConsoleError(async (calls) => {
+      for (const path of ['/%E0%A4%A', '/index.html%00.txt']) {
+        const getRes = await request(app.port, path)
+        const headRes = await request(app.port, path, { method: 'HEAD' })
+        assert.equal(getRes.status, 400, path)
+        assert.equal(headRes.status, 400, path)
+        assert.equal(
+          headRes.headers['content-type'],
+          getRes.headers['content-type'],
+          path,
+        )
+        assert.equal(
+          headRes.headers['content-length'],
+          getRes.headers['content-length'],
+          path,
+        )
+        assert.equal(headRes.body, '', path)
+      }
+      assert.equal(calls.length, 0)
+    })
+  } finally {
+    await app.close()
+  }
+})
+
+test('preserves 404, 403, and 405 client errors without logging stack traces', async () => {
+  const app = await startServer()
+  try {
+    await captureConsoleError(async (calls) => {
+      const missing = await request(app.port, '/src/missing-file.js')
+      assert.equal(missing.status, 404)
+      assert.equal(missing.headers['content-type'], 'text/plain; charset=utf-8')
+      assert.equal(missing.body, 'Not found')
+
+      for (const path of ['/server.mjs', '/%2egit/config', '/src/../server.mjs']) {
+        const disallowed = await request(app.port, path)
+        assert.equal(disallowed.status, 404, path)
+        assert.equal(disallowed.body, 'Not found', path)
+      }
+
+      for (const path of ['/%2e%2e%2fpackage.json', '/src/../../outside']) {
+        const traversal = await request(app.port, path)
+        assert.equal(traversal.status, 403, path)
+        assert.equal(traversal.body, 'Forbidden', path)
+      }
+
+      const post = await request(app.port, '/', { method: 'POST' })
+      assert.equal(post.status, 405)
+      assert.equal(post.headers.allow, 'GET, HEAD')
+      assert.equal(post.body, 'Method not allowed')
+
+      const reloadHead = await request(app.port, '/__reload', { method: 'HEAD' })
+      assert.equal(reloadHead.status, 405)
+      assert.equal(reloadHead.headers.allow, 'GET')
+
+      // Malformed paths are rejected with 400 before allowlist/stat checks.
+      const malformedDisallowed = await request(app.port, '/server.mjs%00')
+      assert.equal(malformedDisallowed.status, 400)
+
+      assert.equal(calls.length, 0)
+    })
+
+    const healthy = await request(app.port, '/src/app.js')
+    assert.equal(healthy.status, 200)
+  } finally {
+    await app.close()
+  }
+})
+
+test('unexpected internal errors still return 500 and log via console.error', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'react-tasks-server-'))
+  const notADirectory = join(tempDir, 'not-a-directory')
+  await writeFile(notADirectory, 'x')
+  const app = await startServer({ rootDir: notADirectory })
+  try {
+    await captureConsoleError(async (calls) => {
+      const res = await request(app.port, '/index.html')
+      assert.equal(res.status, 500)
+      assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8')
+      assert.equal(res.body, 'Internal server error')
+      assert.equal(calls.length, 1)
+      assert.equal(calls[0][0].code, 'ENOTDIR')
+    })
+  } finally {
+    await app.close()
+    await rm(tempDir, { recursive: true, force: true })
   }
 })
 
