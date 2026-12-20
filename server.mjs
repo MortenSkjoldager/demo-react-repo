@@ -1,11 +1,12 @@
 import { watch } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer as createHttpServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
-import { extname, join, normalize, sep } from 'node:path'
+import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
-const port = Number(process.env.PORT) || 5175
+const DEFAULT_PORT = 5175
+const DEFAULT_HOST = '127.0.0.1'
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -29,117 +30,203 @@ const RELOAD_EXTENSIONS = new Set([
   '.mjs',
   '.svg',
 ])
-const reloadClients = new Set()
 
-function broadcastReload() {
-  for (const client of reloadClients) {
-    try {
-      client.write(`event: reload\ndata: ${Date.now()}\n\n`)
-    } catch {
-      reloadClients.delete(client)
+function hasDotSegment(pathname) {
+  return pathname.split('/').some((segment) => segment.startsWith('.'))
+}
+
+function isAllowedStaticPath(pathname) {
+  return (
+    pathname === '/index.html' ||
+    pathname.startsWith('/src/') ||
+    pathname.startsWith('/vendor/')
+  )
+}
+
+function sendNotFound(response) {
+  response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+  response.end('Not found')
+}
+
+export function resolveConfig(env = process.env) {
+  return {
+    port: Number(env.PORT) || DEFAULT_PORT,
+    host: env.HOST || DEFAULT_HOST,
+  }
+}
+
+export function createServer({ rootDir = root, watchFiles = false } = {}) {
+  const baseRoot = rootDir.endsWith(sep) ? rootDir : rootDir + sep
+  const reloadClients = new Set()
+  const watchers = []
+  let reloadTimer
+
+  function broadcastReload() {
+    for (const client of reloadClients) {
+      try {
+        client.write(`event: reload\ndata: ${Date.now()}\n\n`)
+      } catch {
+        reloadClients.delete(client)
+      }
     }
   }
-}
 
-let reloadTimer
-function scheduleReload(filename) {
-  if (!filename) return
-  const name = filename.toString()
-  if (name.startsWith('.') || name.includes('node_modules')) return
-  if (!RELOAD_EXTENSIONS.has(extname(name).toLowerCase())) return
+  function scheduleReload(filename) {
+    if (!filename) return
+    const name = filename.toString()
+    if (name.startsWith('.') || name.includes('node_modules')) return
+    if (!RELOAD_EXTENSIONS.has(extname(name).toLowerCase())) return
 
-  clearTimeout(reloadTimer)
-  reloadTimer = setTimeout(broadcastReload, 100)
-}
-
-// Watch files that affect the browser bundle. The root watcher catches
-// index.html (including atomic saves); src is watched recursively.
-for (const [target, options] of [
-  [root, {}],
-  [join(root, 'src'), { recursive: true }],
-]) {
-  try {
-    watch(target, options, (eventType, filename) => {
-      scheduleReload(filename)
-    })
-  } catch (error) {
-    console.warn(`Could not watch ${target} for live reload: ${error.message}`)
+    clearTimeout(reloadTimer)
+    reloadTimer = setTimeout(broadcastReload, 100)
   }
-}
 
-// Keep idle SSE connections alive through proxies and notice dead clients.
-const heartbeat = setInterval(() => {
-  for (const client of reloadClients) {
-    try {
-      client.write(': ping\n\n')
-    } catch {
-      reloadClients.delete(client)
+  if (watchFiles) {
+    // Watch files that affect the browser bundle. The root watcher catches
+    // index.html (including atomic saves); src is watched recursively.
+    for (const [target, options] of [
+      [rootDir, {}],
+      [join(rootDir, 'src'), { recursive: true }],
+    ]) {
+      try {
+        watchers.push(
+          watch(target, options, (eventType, filename) => {
+            scheduleReload(filename)
+          }),
+        )
+      } catch (error) {
+        console.warn(`Could not watch ${target} for live reload: ${error.message}`)
+      }
     }
   }
-}, 15_000)
-heartbeat.unref()
 
-const server = createServer(async (request, response) => {
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    response.writeHead(405, { Allow: 'GET, HEAD' })
-    response.end('Method not allowed')
-    return
-  }
+  // Keep idle SSE connections alive through proxies and notice dead clients.
+  const heartbeat = setInterval(() => {
+    for (const client of reloadClients) {
+      try {
+        client.write(': ping\n\n')
+      } catch {
+        reloadClients.delete(client)
+      }
+    }
+  }, 15_000)
+  heartbeat.unref()
 
-  try {
-    const url = new URL(request.url ?? '/', 'http://localhost')
-    let pathname = decodeURIComponent(url.pathname)
-    if (pathname.endsWith('/')) pathname += 'index.html'
+  const server = createHttpServer(async (request, response) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      response.writeHead(405, { Allow: 'GET, HEAD' })
+      response.end('Method not allowed')
+      return
+    }
 
-    if (pathname === RELOAD_PATH) {
-      if (request.method !== 'GET') {
-        response.writeHead(405, { Allow: 'GET' })
-        response.end('Method not allowed')
+    try {
+      const requestTarget = request.url ?? '/'
+      const url = new URL(requestTarget, 'http://localhost')
+      // URL parsing collapses literal dot segments, so check the raw path too
+      // to keep returning 403 for traversal like /src/../../outside.
+      const rawTarget = requestTarget.split(/[?#]/, 1)[0]
+      if (rawTarget.startsWith('/')) {
+        const rawFilePath = normalize(join(rootDir, decodeURIComponent(rawTarget)))
+        if (!rawFilePath.startsWith(baseRoot)) {
+          response.writeHead(403)
+          response.end('Forbidden')
+          return
+        }
+      }
+
+      let pathname = decodeURIComponent(url.pathname)
+      if (pathname.endsWith('/')) pathname += 'index.html'
+
+      if (pathname === RELOAD_PATH) {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { Allow: 'GET' })
+          response.end('Method not allowed')
+          return
+        }
+
+        response.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        })
+        response.write('retry: 1000\n\n')
+        reloadClients.add(response)
+        response.on('close', () => reloadClients.delete(response))
         return
       }
 
+      const filePath = normalize(join(rootDir, pathname))
+      if (!filePath.startsWith(baseRoot)) {
+        response.writeHead(403)
+        response.end('Forbidden')
+        return
+      }
+
+      const normalizedPath = normalize(pathname)
+      if (
+        hasDotSegment(normalizedPath) ||
+        !isAllowedStaticPath(normalizedPath)
+      ) {
+        sendNotFound(response)
+        return
+      }
+
+      const info = await stat(filePath)
+      if (!info.isFile()) {
+        throw Object.assign(new Error('Not a file'), { code: 'ENOENT' })
+      }
+
+      const body = await readFile(filePath)
       response.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
+        'Content-Type':
+          MIME_TYPES[extname(filePath).toLowerCase()] ??
+          'application/octet-stream',
+        'Content-Length': body.byteLength,
+        'Cache-Control': 'no-cache',
       })
-      response.write('retry: 1000\n\n')
-      reloadClients.add(response)
-      response.on('close', () => reloadClients.delete(response))
-      return
+      response.end(request.method === 'HEAD' ? undefined : body)
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'EISDIR') {
+        sendNotFound(response)
+        return
+      }
+      console.error(error)
+      response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+      response.end('Internal server error')
     }
+  })
 
-    const filePath = normalize(join(root, pathname))
-    if (!filePath.startsWith(root.endsWith(sep) ? root : root + sep)) {
-      response.writeHead(403)
-      response.end('Forbidden')
-      return
+  server.on('close', () => {
+    for (const watcher of watchers) {
+      try {
+        watcher.close()
+      } catch {
+        // Ignore watchers that are already closed.
+      }
     }
-
-    const info = await stat(filePath)
-    if (!info.isFile()) throw Object.assign(new Error('Not a file'), { code: 'ENOENT' })
-
-    const body = await readFile(filePath)
-    response.writeHead(200, {
-      'Content-Type':
-        MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
-      'Content-Length': body.byteLength,
-      'Cache-Control': 'no-cache',
-    })
-    response.end(request.method === 'HEAD' ? undefined : body)
-  } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'EISDIR') {
-      response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
-      response.end('Not found')
-      return
+    clearTimeout(reloadTimer)
+    clearInterval(heartbeat)
+    for (const client of reloadClients) {
+      try {
+        client.end()
+      } catch {
+        // Ignore clients whose connection is already gone.
+      }
     }
-    console.error(error)
-    response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-    response.end('Internal server error')
-  }
-})
+    reloadClients.clear()
+  })
 
-server.listen(port, () => {
-  console.log(`React demo running at http://localhost:${port}`)
-})
+  return server
+}
+
+const isEntryPoint =
+  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isEntryPoint) {
+  const { port, host } = resolveConfig(process.env)
+  const server = createServer({ watchFiles: true })
+  server.listen(port, host, () => {
+    console.log(`React demo running at http://${host}:${port}`)
+  })
+}
