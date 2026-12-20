@@ -43,9 +43,17 @@ function isAllowedStaticPath(pathname) {
   )
 }
 
-function sendNotFound(response) {
-  response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
-  response.end('Not found')
+// Control characters (including null bytes) cannot be safely passed to fs APIs.
+const INVALID_PATH_CHARACTERS = /[\0-\x1f\x7f]/
+
+function sendText(response, status, message, headers = {}) {
+  const body = Buffer.from(message, 'utf8')
+  response.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': body.byteLength,
+    ...headers,
+  })
+  response.end(body)
 }
 
 export function resolveConfig(env = process.env) {
@@ -114,33 +122,49 @@ export function createServer({ rootDir = root, watchFiles = false } = {}) {
 
   const server = createHttpServer(async (request, response) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      response.writeHead(405, { Allow: 'GET, HEAD' })
-      response.end('Method not allowed')
+      sendText(response, 405, 'Method not allowed', { Allow: 'GET, HEAD' })
       return
     }
 
     try {
       const requestTarget = request.url ?? '/'
-      const url = new URL(requestTarget, 'http://localhost')
+      const rawTarget = requestTarget.split(/[?#]/, 1)[0]
+      let url
+      let decodedRawTarget
+      let pathname
+      try {
+        url = new URL(requestTarget, 'http://localhost')
+        decodedRawTarget = decodeURIComponent(rawTarget)
+        pathname = decodeURIComponent(url.pathname)
+      } catch {
+        // Malformed URL or percent-encoding is a client error, not a server fault.
+        sendText(response, 400, 'Bad request')
+        return
+      }
+
+      if (
+        INVALID_PATH_CHARACTERS.test(decodedRawTarget) ||
+        INVALID_PATH_CHARACTERS.test(pathname)
+      ) {
+        sendText(response, 400, 'Bad request')
+        return
+      }
+
       // URL parsing collapses literal dot segments, so check the raw path too
       // to keep returning 403 for traversal like /src/../../outside.
-      const rawTarget = requestTarget.split(/[?#]/, 1)[0]
       if (rawTarget.startsWith('/')) {
-        const rawFilePath = normalize(join(rootDir, decodeURIComponent(rawTarget)))
+        const rawFilePath = normalize(join(rootDir, decodedRawTarget))
         if (!rawFilePath.startsWith(baseRoot)) {
-          response.writeHead(403)
-          response.end('Forbidden')
+          sendText(response, 403, 'Forbidden')
           return
         }
       }
 
-      let pathname = decodeURIComponent(url.pathname)
       if (pathname.endsWith('/')) pathname += 'index.html'
 
       if (pathname === RELOAD_PATH) {
         if (request.method !== 'GET') {
-          response.writeHead(405, { Allow: 'GET' })
-          response.end('Method not allowed')
+          sendText(response, 405, 'Method not allowed', { Allow: 'GET' })
           return
         }
 
@@ -158,8 +182,7 @@ export function createServer({ rootDir = root, watchFiles = false } = {}) {
 
       const filePath = normalize(join(rootDir, pathname))
       if (!filePath.startsWith(baseRoot)) {
-        response.writeHead(403)
-        response.end('Forbidden')
+        sendText(response, 403, 'Forbidden')
         return
       }
 
@@ -168,7 +191,7 @@ export function createServer({ rootDir = root, watchFiles = false } = {}) {
         hasDotSegment(normalizedPath) ||
         !isAllowedStaticPath(normalizedPath)
       ) {
-        sendNotFound(response)
+        sendText(response, 404, 'Not found')
         return
       }
 
@@ -188,12 +211,11 @@ export function createServer({ rootDir = root, watchFiles = false } = {}) {
       response.end(request.method === 'HEAD' ? undefined : body)
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'EISDIR') {
-        sendNotFound(response)
+        sendText(response, 404, 'Not found')
         return
       }
       console.error(error)
-      response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-      response.end('Internal server error')
+      sendText(response, 500, 'Internal server error')
     }
   })
 
